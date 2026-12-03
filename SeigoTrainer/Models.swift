@@ -258,6 +258,29 @@ final class SetStore: ObservableObject {
         }
     }
 
+    /// 1つの問題集から、選んだセクションの問題だけを抜き出した新しい問題集を作る。
+    /// 問題番号は先頭から振り直し、成績は引き継がない。作った問題数を返す（0なら作っていない）。
+    @discardableResult
+    func createSetFromSections(setID: String, sectionNames: Set<String>, includeUnassigned: Bool, name: String) -> Int {
+        guard let set = sets.first(where: { $0.id == setID }) else { return 0 }
+        let raw = set.questions.filter { q in
+            if let s = q.section, !s.isEmpty {
+                return sectionNames.contains(s)
+            }
+            return includeUnassigned
+        }
+        guard !raw.isEmpty else { return 0 }
+        let combined = raw.enumerated().map { idx, q in
+            Question(number: idx + 1, front: q.front, back: q.back, explanation: q.explanation, section: q.section, starred: q.starred)
+        }
+        do {
+            try addSet(name: name, questions: combined, sections: CSVParser.sectionNames(of: combined))
+            return combined.count
+        } catch {
+            return 0
+        }
+    }
+
     // MARK: - セクション
 
     func addSection(setID: String, name: String) {

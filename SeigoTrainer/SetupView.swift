@@ -14,6 +14,7 @@ struct SetupView: View {
     @State private var endNumber = 40
     @AppStorage("seigoShuffle") private var shuffle = false
     @State private var sectionFilter = "" // "" = すべて, "__unassigned__" = 未分類, それ以外はセクション名
+    @State private var sectionGroup = "" // 大分類（セクション名の「 / 」より前）: "" = すべて, "__unassigned__" = 未分類
     @State private var sectionExpanded = false // セクション絞り込みは閉じた状態が既定
     @State private var rangeExpanded = false // 数字の範囲指定は閉じた状態が既定
     @State private var startQuiz = false
@@ -24,7 +25,41 @@ struct SetupView: View {
         store.sets.first { $0.id == setID }
     }
 
+    private func groupName(of section: String) -> String {
+        section.components(separatedBy: " / ").first ?? section
+    }
+
+    private func sectionGroups(_ set: LoadedSet) -> [String] {
+        var result: [String] = []
+        for s in set.sections {
+            let g = groupName(of: s)
+            if !result.contains(g) {
+                result.append(g)
+            }
+        }
+        return result
+    }
+
+    private func hasHierarchy(_ set: LoadedSet) -> Bool {
+        set.sections.contains { $0.contains(" / ") }
+    }
+
+    private func sectionsInSelectedGroup(_ set: LoadedSet) -> [String] {
+        if sectionGroup.isEmpty {
+            return set.sections
+        }
+        return set.sections.filter { groupName(of: $0) == sectionGroup }
+    }
+
     private func matchesSection(_ q: Question) -> Bool {
+        if sectionGroup == "__unassigned__" {
+            return q.section == nil || q.section == ""
+        }
+        if !sectionGroup.isEmpty {
+            guard let s = q.section, !s.isEmpty, groupName(of: s) == sectionGroup else {
+                return false
+            }
+        }
         switch sectionFilter {
         case "":
             return true
@@ -33,6 +68,19 @@ struct SetupView: View {
         default:
             return q.section == sectionFilter
         }
+    }
+
+    private func sectionSummaryText() -> String {
+        if sectionGroup == "__unassigned__" {
+            return "未分類"
+        }
+        if !sectionFilter.isEmpty {
+            return sectionFilter == "__unassigned__" ? "未分類" : sectionFilter
+        }
+        if !sectionGroup.isEmpty {
+            return sectionGroup
+        }
+        return "すべて"
     }
 
     private var selectedQuestions: [Question] {
@@ -148,25 +196,43 @@ struct SetupView: View {
                     if !set.sections.isEmpty {
                         Section {
                             DisclosureGroup(isExpanded: $sectionExpanded) {
-                                Picker("セクション", selection: $sectionFilter) {
-                                    Text("すべて").tag("")
-                                    ForEach(set.sections, id: \.self) { name in
-                                        Text(name).tag(name)
+                                if hasHierarchy(set) {
+                                    Picker("大分類", selection: $sectionGroup) {
+                                        Text("すべて").tag("")
+                                        ForEach(sectionGroups(set), id: \.self) { g in
+                                            Text(g).tag(g)
+                                        }
+                                        if set.questions.contains(where: { $0.section == nil || $0.section == "" }) {
+                                            Text("未分類").tag("__unassigned__")
+                                        }
                                     }
-                                    if set.questions.contains(where: { $0.section == nil || $0.section == "" }) {
-                                        Text("未分類").tag("__unassigned__")
-                                    }
+                                    .pickerStyle(.inline)
+                                    .labelsHidden()
                                 }
-                                .pickerStyle(.inline)
-                                .labelsHidden()
+                                if sectionGroup != "__unassigned__" {
+                                    Picker("セクション", selection: $sectionFilter) {
+                                        Text("すべて").tag("")
+                                        ForEach(sectionsInSelectedGroup(set), id: \.self) { name in
+                                            Text(name).tag(name)
+                                        }
+                                        if sectionGroup.isEmpty && set.questions.contains(where: { $0.section == nil || $0.section == "" }) {
+                                            Text("未分類").tag("__unassigned__")
+                                        }
+                                    }
+                                    .pickerStyle(.inline)
+                                    .labelsHidden()
+                                }
                             } label: {
                                 HStack {
                                     Text("セクションで絞り込む")
                                     Spacer()
-                                    Text(sectionFilter.isEmpty ? "すべて" : (sectionFilter == "__unassigned__" ? "未分類" : sectionFilter))
+                                    Text(sectionSummaryText())
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                        }
+                        .onChange(of: sectionGroup) { _, _ in
+                            sectionFilter = ""
                         }
                     }
 
