@@ -71,9 +71,23 @@ struct CSVParser {
             let number = Int(first) ?? sequential
             let back = row.count > 2 ? row[2] : ""
             let explanation = row.count > 3 ? row[3] : ""
-            questions.append(Question(number: number, front: front, back: back, explanation: explanation))
+            // 5列目があればセクションとして取り込む（無ければ未分類）
+            let sectionRaw = row.count > 4 ? row[4].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            questions.append(Question(number: number, front: front, back: back, explanation: explanation,
+                                      section: sectionRaw.isEmpty ? nil : sectionRaw))
         }
         return questions
+    }
+
+    /// 問題に付いているセクション名を、登場順に重複なく並べる
+    static func sectionNames(of questions: [Question]) -> [String] {
+        var names: [String] = []
+        for q in questions {
+            if let s = q.section, !s.isEmpty, !names.contains(s) {
+                names.append(s)
+            }
+        }
+        return names
     }
 
     static func decode(_ data: Data) -> String? {

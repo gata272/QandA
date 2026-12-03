@@ -278,7 +278,8 @@ struct ContentView: View {
                 let head = [UInt8](data.prefix(2))
                 let isZip = url.pathExtension.lowercased() == "zip" || head == [0x50, 0x4B]
                 if isZip {
-                    let result = try ZipImporter.extractQuestionSets(data: data)
+                    let zipName = url.deletingPathExtension().lastPathComponent
+                    let result = try ZipImporter.extractQuestionSets(data: data, zipName: zipName)
                     DispatchQueue.main.async {
                         finishZipImport(result: result)
                     }
@@ -287,7 +288,8 @@ struct ContentView: View {
                     let name = url.deletingPathExtension().lastPathComponent
                     DispatchQueue.main.async {
                         do {
-                            try store.addSet(name: name, questions: questions)
+                            try store.addSet(name: name, questions: questions,
+                                             sections: CSVParser.sectionNames(of: questions))
                             importNotice = "「\(name)」（\(questions.count)問）を追加しました"
                         } catch {
                             importError = error.localizedDescription
@@ -304,20 +306,24 @@ struct ContentView: View {
         }
     }
 
-    private func finishZipImport(result: (sets: [(name: String, questions: [Question])],
+    private func finishZipImport(result: (sets: [ImportedSet],
                                            failures: [(name: String, message: String)])) {
-        var added: [(name: String, count: Int)] = []
+        var added: [(name: String, count: Int, sections: Int)] = []
         for item in result.sets {
             do {
-                try store.addSet(name: item.name, questions: item.questions)
-                added.append((name: item.name, count: item.questions.count))
+                try store.addSet(name: item.name, questions: item.questions, sections: item.sections)
+                added.append((name: item.name, count: item.questions.count, sections: item.sections.count))
             } catch {
                 // 保存に失敗したものは失敗扱いにする
             }
         }
         var parts: [String] = []
         if added.count == 1 {
-            parts.append("「\(added[0].name)」（\(added[0].count)問）を追加しました")
+            if added[0].sections > 0 {
+                parts.append("「\(added[0].name)」（\(added[0].count)問・\(added[0].sections)セクション）を追加しました")
+            } else {
+                parts.append("「\(added[0].name)」（\(added[0].count)問）を追加しました")
+            }
         } else if added.count > 1 {
             parts.append("\(added.count)件の問題集（合計\(added.reduce(0) { $0 + $1.count })問）を追加しました")
         }
