@@ -10,6 +10,20 @@ struct ContentView: View {
     @State private var renameText = ""
     @State private var editMode: EditMode = .inactive
     @State private var selectedIDs: Set<String> = []
+    @State private var shareItem: ShareItem? = nil
+    @State private var showRestorePicker = false
+    @State private var pendingRestore: PendingRestore? = nil
+
+    private struct ShareItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
+    private struct PendingRestore: Identifiable {
+        let id = UUID()
+        let data: Data
+        let setCount: Int
+    }
 
     private enum ActiveSheet: Identifiable {
         case rename(LoadedSet)
@@ -129,6 +143,27 @@ struct ContentView: View {
                         Label("読み込む", systemImage: "plus")
                     }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            do {
+                                shareItem = ShareItem(url: try store.makeBackupFile())
+                            } catch {
+                                importError = error.localizedDescription
+                            }
+                        } label: {
+                            Label("バックアップを書き出す", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(store.sets.isEmpty)
+                        Button {
+                            showRestorePicker = true
+                        } label: {
+                            Label("バックアップから復元", systemImage: "square.and.arrow.down")
+                        }
+                    } label: {
+                        Label("バックアップ", systemImage: "ellipsis.circle")
+                    }
+                }
                 if editMode == .active {
                     ToolbarItem(placement: .bottomBar) {
                         HStack {
@@ -152,6 +187,36 @@ struct ContentView: View {
                 } onCancel: {
                     showPicker = false
                 }
+            }
+            .sheet(item: $shareItem) { item in
+                ActivityView(activityItems: [item.url])
+            }
+            .sheet(isPresented: $showRestorePicker) {
+                DocumentPicker { url in
+                    showRestorePicker = false
+                    pickRestoreFile(url)
+                } onCancel: {
+                    showRestorePicker = false
+                }
+            }
+            .alert("バックアップから復元しますか？", isPresented: Binding(
+                get: { pendingRestore != nil },
+                set: { if !$0 { pendingRestore = nil } }
+            )) {
+                Button("キャンセル", role: .cancel) { pendingRestore = nil }
+                Button("復元する") {
+                    if let pending = pendingRestore {
+                        do {
+                            let count = try store.restoreBackup(data: pending.data)
+                            importNotice = "バックアップから\(count)件の問題集を復元しました（同じ問題集は成績ごと上書きされます）"
+                        } catch {
+                            importError = error.localizedDescription
+                        }
+                    }
+                    pendingRestore = nil
+                }
+            } message: {
+                Text("\(pendingRestore?.setCount ?? 0)件の問題集が見つかりました。同じ問題集がすでにある場合は、成績ごとバックアップの内容で上書きされます。")
             }
             .overlay {
                 if isImporting {
@@ -363,4 +428,31 @@ struct ContentView: View {
             : emptyMessage
     }
 
+}
+
+
+extension ContentView {
+    fileprivate func pickRestoreFile(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else {
+            importError = "ファイルが読み込めませんでした"
+            return
+        }
+        let count = store.inspectBackup(data: data)
+        if count == 0 {
+            importError = "このファイルは正誤トレーナーのバックアップではないようです"
+        } else {
+            pendingRestore = PendingRestore(data: data, setCount: count)
+        }
+    }
+}
+
+/// 共有シート（UIActivityViewController）
+struct ActivityView: UIViewControllerRepresentable {
+    var activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

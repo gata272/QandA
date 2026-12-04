@@ -1,4 +1,5 @@
 import Foundation
+import ZIPFoundation
 
 struct Question: Codable, Identifiable, Equatable {
     var number: Int
@@ -379,6 +380,110 @@ final class SetStore: ObservableObject {
     }
 }
 
+enum BackupError: Error, LocalizedError {
+    case noData
+    case invalidFile
+
+    var errorDescription: String? {
+        switch self {
+        case .noData:
+            return "バックアップできる問題集がありません"
+        case .invalidFile:
+            return "バックアップファイルの形式が正しくありません"
+        }
+    }
+}
+
+extension SetStore {
+    /// 全問題集（問題＋成績）と日次統計を1つのZIPにまとめて書き出し、一時ファイルのURLを返す。
+    func makeBackupFile() throws -> URL {
+        let dir = setsDirectory()
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let setFiles = files
+            .filter { $0.pathExtension == "json" && !$0.lastPathComponent.hasSuffix(".stats.json") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !setFiles.isEmpty else {
+            throw BackupError.noData
+        }
+        let tmp = fm.temporaryDirectory.appendingPathComponent("SeigoTrainer-backup.zip")
+        try? fm.removeItem(at: tmp)
+        let archive = try Archive(url: tmp, accessMode: .create)
+        for f in setFiles {
+            try archive.addEntry(with: f.lastPathComponent, fileURL: f)
+            let id = f.deletingPathExtension().lastPathComponent
+            let stats = dir.appendingPathComponent("\(id).stats.json")
+            if fm.fileExists(atPath: stats.path) {
+                try archive.addEntry(with: stats.lastPathComponent, fileURL: stats)
+            }
+        }
+        let dailyURL = fm.temporaryDirectory.appendingPathComponent("daily-stats.json")
+        if let dailyData = try? Data(contentsOf: DailyStats.fileURLForBackup()),
+           !dailyData.isEmpty {
+            try? dailyData.write(to: dailyURL)
+            try archive.addEntry(with: "daily-stats.json", fileURL: dailyURL)
+            try? fm.removeItem(at: dailyURL)
+        }
+        return tmp
+    }
+
+    /// バックアップZIPの中にある、復元できる問題集の数を返す（書き込みはしない）。
+    func inspectBackup(data: Data) -> Int {
+        guard let archive = try? Archive(data: data, accessMode: .read) else {
+            return 0
+        }
+        var count = 0
+        for entry in archive where entry.type == .file {
+            let name = (entry.path as NSString).lastPathComponent
+            guard name.hasSuffix(".json"), !name.hasSuffix(".stats.json"), name != "daily-stats.json" else {
+                continue
+            }
+            var d = Data()
+            guard (try? archive.extract(entry) { chunk in d.append(chunk) }) != nil,
+                  (try? JSONDecoder().decode(QuestionSetFile.self, from: d)) != nil else {
+                continue
+            }
+            count += 1
+        }
+        return count
+    }
+
+    /// バックアップZIPから復元する。同IDの問題集は成績ごと上書きし、新規は追加する。
+    /// 復元した問題集の数を返す。
+    @discardableResult
+    func restoreBackup(data: Data) throws -> Int {
+        guard let archive = try? Archive(data: data, accessMode: .read) else {
+            throw BackupError.invalidFile
+        }
+        let dir = setsDirectory()
+        let decoder = JSONDecoder()
+        var restored = 0
+        for entry in archive where entry.type == .file {
+            let name = (entry.path as NSString).lastPathComponent
+            var d = Data()
+            guard (try? archive.extract(entry) { chunk in d.append(chunk) }) != nil, !d.isEmpty else {
+                continue
+            }
+            if name == "daily-stats.json" {
+                if let decoded = try? decoder.decode([String: DayStat].self, from: d) {
+                    DailyStats.merge(decoded)
+                }
+            } else if name.hasSuffix(".stats.json") {
+                try? d.write(to: dir.appendingPathComponent(name), options: .atomic)
+            } else if name.hasSuffix(".json"),
+                      let file = try? decoder.decode(QuestionSetFile.self, from: d) {
+                try? d.write(to: setFileURL(id: file.id), options: .atomic)
+                restored += 1
+            }
+        }
+        guard restored > 0 else {
+            throw BackupError.invalidFile
+        }
+        load()
+        return restored
+    }
+}
+
 /// 1日分の学習記録（解いた問題数と内訳）
 struct DayStat: Codable, Equatable {
     var answered: Int = 0
@@ -398,6 +503,11 @@ enum DailyStats {
         return docs.appendingPathComponent("SeigoTrainerDailyStats.json")
     }
 
+    /// バックアップ書き出し用に保存先URLを返す。
+    static func fileURLForBackup() -> URL {
+        fileURL()
+    }
+
     static func dayKey(for date: Date) -> String {
         let f = DateFormatter()
         f.calendar = Calendar(identifier: .gregorian)
@@ -414,6 +524,21 @@ enum DailyStats {
         return decoded
     }
 
+    private static func save(_ all: [String: DayStat]) {
+        if let data = try? JSONEncoder().encode(all) {
+            try? data.write(to: fileURL(), options: .atomic)
+        }
+    }
+
+    /// バックアップからの復元用：日付が重なる日はバックアップ側で上書きして取り込む。
+    static func merge(_ other: [String: DayStat]) {
+        var all = load()
+        for (k, v) in other {
+            all[k] = v
+        }
+        save(all)
+    }
+
     static func record(correct: Bool) {
         guard isEnabled else { return }
         var all = load()
@@ -426,9 +551,7 @@ enum DailyStats {
             d.wrong += 1
         }
         all[key] = d
-        if let data = try? JSONEncoder().encode(all) {
-            try? data.write(to: fileURL(), options: .atomic)
-        }
+        save(all)
     }
 }
 
