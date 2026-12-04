@@ -555,6 +555,41 @@ enum DailyStats {
     }
 }
 
+/// 中断したクイズの続き（保持は1件だけ）
+struct SavedQuizSession: Codable {
+    var setID: String
+    var numbers: [Int]          // 出題した問題番号の並び
+    var index: Int              // 次に解く位置
+    var results: [String: Bool] // 問題番号（文字列キー）→ 正解かどうか
+    var savedAt: Date
+}
+
+/// 中断セッションの保存・読み込み・削除
+enum QuizSessionStore {
+    private static func fileURL() -> URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SeigoTrainerSession.json")
+    }
+
+    static func save(_ session: SavedQuizSession) {
+        if let data = try? JSONEncoder().encode(session) {
+            try? data.write(to: fileURL(), options: .atomic)
+        }
+    }
+
+    static func load() -> SavedQuizSession? {
+        guard let data = try? Data(contentsOf: fileURL()),
+              let decoded = try? JSONDecoder().decode(SavedQuizSession.self, from: data) else {
+            return nil
+        }
+        return decoded
+    }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: fileURL())
+    }
+}
+
 /// その問題への答え方。裏面が選択肢の記号そのものならタップで自動判定、
 /// そうでなければ答えを見てから自己判定する。
 enum AnswerMode {

@@ -11,6 +11,7 @@ struct QuizView: View {
     @State private var currentCorrect: Bool? = nil
     @State private var results: [Int: Bool] = [:]
     @State private var finished = false
+    @State private var showQuitDialog = false
     @State private var starredNumbers: Set<Int>
     @Environment(\.dismiss) private var dismiss
 
@@ -25,10 +26,12 @@ struct QuizView: View {
         HandMode(rawValue: handModeRaw) ?? .off
     }
 
-    init(store: SetStore, setID: String, questions: [Question]) {
+    init(store: SetStore, setID: String, questions: [Question], initialIndex: Int = 0, initialResults: [Int: Bool] = [:]) {
         _store = ObservedObject(wrappedValue: store)
         self.setID = setID
         _session = State(initialValue: questions)
+        _index = State(initialValue: min(max(initialIndex, 0), max(questions.count - 1, 0)))
+        _results = State(initialValue: initialResults)
         _starredNumbers = State(initialValue: Set(questions.filter { $0.starred }.map { $0.number }))
     }
 
@@ -54,6 +57,40 @@ struct QuizView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .navigationBarBackButtonHidden(true)
+        .onAppear { persistSession() }
+        .onChange(of: index) { _, _ in persistSession() }
+        .onChange(of: results) { _, _ in persistSession() }
+        .onChange(of: finished) { _, newValue in
+            if newValue {
+                QuizSessionStore.clear()
+            }
+        }
+        .confirmationDialog("中断しますか？", isPresented: $showQuitDialog, titleVisibility: .visible) {
+            Button("続きを保存してやめる") {
+                persistSession()
+                dismiss()
+            }
+            Button("破棄してやめる", role: .destructive) {
+                QuizSessionStore.clear()
+                dismiss()
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("「続きを保存してやめる」を選ぶと、次にこの問題集を開いたとき続きから再開できます（保存される続きは1つだけです）。")
+        }
+    }
+
+    /// 現在の進行状況を「続き」として保存する（結果画面では保存しない）
+    private func persistSession() {
+        guard !finished, !session.isEmpty else { return }
+        let res = Dictionary(uniqueKeysWithValues: results.map { (String($0.key), $0.value) })
+        QuizSessionStore.save(SavedQuizSession(
+            setID: setID,
+            numbers: session.map { $0.number },
+            index: index,
+            results: res,
+            savedAt: Date()
+        ))
     }
 
     // MARK: - 出題画面
@@ -152,7 +189,7 @@ struct QuizView: View {
             HStack(spacing: 8) {
                 Spacer()
                 starButton(q)
-                Button("やめる") { dismiss() }
+                Button("やめる") { showQuitDialog = true }
                     .buttonStyle(.bordered)
             }
             switch mode {
@@ -318,7 +355,7 @@ struct QuizView: View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 starButton(q, compact: true)
-                Button("やめる") { dismiss() }
+                Button("やめる") { showQuitDialog = true }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
@@ -544,5 +581,6 @@ struct QuizView: View {
         picked = nil
         currentCorrect = nil
         finished = false
+        persistSession()
     }
 }

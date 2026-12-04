@@ -18,7 +18,10 @@ struct SetupView: View {
     @State private var sectionExpanded = false // セクション絞り込みは閉じた状態が既定
     @State private var rangeExpanded = false // 数字の範囲指定は閉じた状態が既定
     @State private var startQuiz = false
+    @State private var startResume = false
+    @State private var savedSession: SavedQuizSession? = nil
     @State private var didInitRange = false
+    @State private var didLoadSetup = false
     @State private var screenMode = 0 // 0: 出題モード, 1: 編集モード（開いた直後は常に出題モード）
 
     private var set: LoadedSet? {
@@ -83,6 +86,85 @@ struct SetupView: View {
         return "すべて"
     }
 
+    // MARK: - 続きから再開
+
+    private func resumeQuestions(_ saved: SavedQuizSession) -> [Question] {
+        guard let set else { return [] }
+        let byNumber = Dictionary(set.questions.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        return saved.numbers.compactMap { byNumber[$0] }
+    }
+
+    private func resumeIndex(_ saved: SavedQuizSession) -> Int {
+        let count = resumeQuestions(saved).count
+        guard count > 0 else { return 0 }
+        return min(max(saved.index, 0), count - 1)
+    }
+
+    private func resumeResults(_ saved: SavedQuizSession) -> [Int: Bool] {
+        Dictionary(saved.results.compactMap { key, value in
+            Int(key).map { ($0, value) }
+        }, uniquingKeysWith: { _, last in last })
+    }
+
+    private var hasResumableSession: Bool {
+        guard let saved = savedSession, saved.setID == setID else { return false }
+        return !saved.results.isEmpty || saved.index > 0
+    }
+
+    // MARK: - 出題条件の保存
+
+    private struct SavedSetup: Codable {
+        var starOnly: Bool
+        var valueFilterEnabled: Bool
+        var valueMin: Int
+        var valueMax: Int
+        var sectionFilter: String
+        var sectionGroup: String
+        var startNumber: Int
+        var endNumber: Int
+    }
+
+    private var setupKey: String { "seigoSetup." + setID }
+
+    private func saveSetup() {
+        let saved = SavedSetup(
+            starOnly: starOnly,
+            valueFilterEnabled: valueFilterEnabled,
+            valueMin: valueMin,
+            valueMax: valueMax,
+            sectionFilter: sectionFilter,
+            sectionGroup: sectionGroup,
+            startNumber: startNumber,
+            endNumber: endNumber
+        )
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: setupKey)
+        }
+    }
+
+    private func loadSetupIfNeeded(_ set: LoadedSet) {
+        guard !didLoadSetup else { return }
+        didLoadSetup = true
+        savedSession = QuizSessionStore.load()
+        guard let data = UserDefaults.standard.data(forKey: setupKey),
+              let saved = try? JSONDecoder().decode(SavedSetup.self, from: data) else {
+            return
+        }
+        starOnly = saved.starOnly
+        valueFilterEnabled = saved.valueFilterEnabled
+        valueMin = saved.valueMin
+        valueMax = saved.valueMax
+        // 今は存在しないセクション名が残っていたら「すべて」に戻す
+        sectionGroup = (saved.sectionGroup == "__unassigned__" || sectionGroups(set).contains(saved.sectionGroup)) ? saved.sectionGroup : ""
+        sectionFilter = (saved.sectionFilter == "__unassigned__" || set.sections.contains(saved.sectionFilter)) ? saved.sectionFilter : ""
+        startNumber = min(max(saved.startNumber, set.minNumber), set.maxNumber)
+        endNumber = min(max(saved.endNumber, set.minNumber), set.maxNumber)
+        if startNumber > endNumber {
+            endNumber = startNumber
+        }
+        didInitRange = true
+    }
+
     private var selectedQuestions: [Question] {
         guard let set else { return [] }
         // 絞り込みは全部を重ねて適用する（セクション・範囲・スター・間違い）
@@ -132,6 +214,30 @@ struct SetupView: View {
                                     .font(.caption)
                                     .foregroundStyle(.orange)
                             }
+                        }
+                    }
+
+                    if screenMode == 0 && hasResumableSession, let saved = savedSession {
+                        Section {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("前回の続きがあります", systemImage: "play.circle")
+                                    .font(.headline)
+                                Text("\(saved.numbers.count)問中 \(saved.results.count)問回答済み ・ \(resumeIndex(saved) + 1)問目から再開できます")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    Button("続きから再開") {
+                                        startResume = true
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    Button("破棄する", role: .destructive) {
+                                        QuizSessionStore.clear()
+                                        savedSession = nil
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(.vertical, 4)
                         }
                     }
 
@@ -311,19 +417,6 @@ struct SetupView: View {
                         .disabled(selectedQuestions.isEmpty)
                     }
 
-                    Section {
-                        Button {
-                            startQuiz = true
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("スタート（\(selectedQuestions.count)問）")
-                                    .font(.headline)
-                                Spacer()
-                            }
-                        }
-                        .disabled(selectedQuestions.isEmpty)
-                    }
                     }
 
                     if screenMode == 1 {
@@ -348,10 +441,44 @@ struct SetupView: View {
                         startNumber = set.minNumber
                         endNumber = set.maxNumber
                     }
+                    loadSetupIfNeeded(set)
+                    savedSession = QuizSessionStore.load()
+                }
+                .onChange(of: starOnly) { _, _ in saveSetup() }
+                .onChange(of: valueFilterEnabled) { _, _ in saveSetup() }
+                .onChange(of: valueMin) { _, _ in saveSetup() }
+                .onChange(of: valueMax) { _, _ in saveSetup() }
+                .onChange(of: sectionFilter) { _, _ in saveSetup() }
+                .onChange(of: sectionGroup) { _, _ in saveSetup() }
+                .onChange(of: startNumber) { _, _ in saveSetup() }
+                .onChange(of: endNumber) { _, _ in saveSetup() }
+                .safeAreaInset(edge: .bottom) {
+                    if screenMode == 0 {
+                        Button {
+                            startQuiz = true
+                        } label: {
+                            Text("スタート（\(selectedQuestions.count)問）")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(selectedQuestions.isEmpty)
+                        .padding()
+                        .background(.bar)
+                    }
                 }
                 .animation(.easeInOut(duration: 0.25), value: screenMode)
                 .navigationDestination(isPresented: $startQuiz) {
                     QuizView(store: store, setID: setID, questions: selectedQuestions)
+                }
+                .navigationDestination(isPresented: $startResume) {
+                    if let saved = savedSession {
+                        QuizView(store: store, setID: setID,
+                                 questions: resumeQuestions(saved),
+                                 initialIndex: resumeIndex(saved),
+                                 initialResults: resumeResults(saved))
+                    }
                 }
             } else {
                 ContentUnavailableView("問題集が見つかりません", systemImage: "questionmark.folder")
