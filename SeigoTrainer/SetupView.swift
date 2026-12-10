@@ -19,6 +19,7 @@ struct SetupView: View {
     @State private var rangeExpanded = false // 数字の範囲指定は閉じた状態が既定
     @State private var startQuiz = false
     @State private var startResume = false
+    @State private var showResumePrompt = false
     @State private var savedSession: SavedQuizSession? = nil
     @State private var didInitRange = false
     @State private var didLoadSetup = false
@@ -456,7 +457,11 @@ struct SetupView: View {
                 .safeAreaInset(edge: .bottom) {
                     if screenMode == 0 {
                         Button {
-                            startQuiz = true
+                            if hasResumableSession {
+                                showResumePrompt = true
+                            } else {
+                                startQuiz = true
+                            }
                         } label: {
                             Text("スタート（\(selectedQuestions.count)問）")
                                 .font(.headline)
@@ -480,6 +485,21 @@ struct SetupView: View {
                                  initialIndex: resumeIndex(saved),
                                  initialResults: resumeResults(saved),
                                  initialGraded: saved.currentGraded == true)
+                    }
+                }
+                .confirmationDialog("前回の続きがあります", isPresented: $showResumePrompt, titleVisibility: .visible) {
+                    Button("続きから再開") {
+                        startResume = true
+                    }
+                    Button("最初から始める", role: .destructive) {
+                        QuizSessionStore.clear()
+                        savedSession = nil
+                        startQuiz = true
+                    }
+                    Button("キャンセル", role: .cancel) {}
+                } message: {
+                    if let saved = savedSession {
+                        Text("\(saved.numbers.count)問中\(saved.results.count)問回答済みで、\(resumeIndex(saved) + 1)問目から再開できます。「最初から始める」を選ぶと、この続きは破棄されます。")
                     }
                 }
             } else {
