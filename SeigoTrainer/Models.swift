@@ -562,6 +562,7 @@ struct SavedQuizSession: Codable {
     var index: Int              // 次に解く位置
     var results: [String: Bool] // 問題番号（文字列キー）→ 正解かどうか
     var savedAt: Date
+    var currentGraded: Bool?    // 現在の問題で答えを表示済みか（v1.19以前の保存には無いのでOptional）
 }
 
 /// 中断セッションの保存・読み込み・削除

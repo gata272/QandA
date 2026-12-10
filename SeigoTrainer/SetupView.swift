@@ -108,7 +108,8 @@ struct SetupView: View {
 
     private var hasResumableSession: Bool {
         guard let saved = savedSession, saved.setID == setID else { return false }
-        return !saved.results.isEmpty || saved.index > 0
+        // 「やめる」で保存しただけ（まだ0問）の場合も、同じ並びの1問目から再開できるよう対象にする
+        return !resumeQuestions(saved).isEmpty
     }
 
     // MARK: - 出題条件の保存
@@ -477,7 +478,8 @@ struct SetupView: View {
                         QuizView(store: store, setID: setID,
                                  questions: resumeQuestions(saved),
                                  initialIndex: resumeIndex(saved),
-                                 initialResults: resumeResults(saved))
+                                 initialResults: resumeResults(saved),
+                                 initialGraded: saved.currentGraded == true)
                     }
                 }
             } else {

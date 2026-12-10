@@ -11,9 +11,9 @@ struct QuizView: View {
     @State private var currentCorrect: Bool? = nil
     @State private var results: [Int: Bool] = [:]
     @State private var finished = false
-    @State private var showQuitDialog = false
     @State private var starredNumbers: Set<Int>
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     /// 片手モード: オフ / 右側 / 左側。出題の途中でも切り替えられる
     private enum HandMode: String {
@@ -26,12 +26,19 @@ struct QuizView: View {
         HandMode(rawValue: handModeRaw) ?? .off
     }
 
-    init(store: SetStore, setID: String, questions: [Question], initialIndex: Int = 0, initialResults: [Int: Bool] = [:]) {
+    init(store: SetStore, setID: String, questions: [Question], initialIndex: Int = 0, initialResults: [Int: Bool] = [:], initialGraded: Bool = false) {
         _store = ObservedObject(wrappedValue: store)
         self.setID = setID
         _session = State(initialValue: questions)
-        _index = State(initialValue: min(max(initialIndex, 0), max(questions.count - 1, 0)))
+        let clampedIndex = min(max(initialIndex, 0), max(questions.count - 1, 0))
+        _index = State(initialValue: clampedIndex)
         _results = State(initialValue: initialResults)
+        _graded = State(initialValue: initialGraded)
+        // 選択式で回答済みの問題に戻る場合は、正誤も復元する（答え表示だけの形式ではnilのまま）
+        if initialGraded, questions.indices.contains(clampedIndex),
+           let recorded = initialResults[questions[clampedIndex].number] {
+            _currentCorrect = State(initialValue: recorded)
+        }
         _starredNumbers = State(initialValue: Set(questions.filter { $0.starred }.map { $0.number }))
     }
 
@@ -60,24 +67,24 @@ struct QuizView: View {
         .onAppear { persistSession() }
         .onChange(of: index) { _, _ in persistSession() }
         .onChange(of: results) { _, _ in persistSession() }
+        .onChange(of: graded) { _, _ in persistSession() }
+        .onChange(of: scenePhase) { _, phase in
+            // バックグラウンドへ移る直前にも保存する（そのままタスクキルされても再開できるように）
+            if phase == .background || phase == .inactive {
+                persistSession()
+            }
+        }
         .onChange(of: finished) { _, newValue in
             if newValue {
                 QuizSessionStore.clear()
             }
         }
-        .confirmationDialog("中断しますか？", isPresented: $showQuitDialog, titleVisibility: .visible) {
-            Button("続きを保存してやめる") {
-                persistSession()
-                dismiss()
-            }
-            Button("破棄してやめる", role: .destructive) {
-                QuizSessionStore.clear()
-                dismiss()
-            }
-            Button("キャンセル", role: .cancel) {}
-        } message: {
-            Text("「続きを保存してやめる」を選ぶと、次にこの問題集を開いたとき続きから再開できます（保存される続きは1つだけです）。")
-        }
+    }
+
+    /// 「やめる」: 確認なしで進行状況を保存して終了する。破棄したい場合は設定画面の「破棄する」から。
+    private func quitAndSave() {
+        persistSession()
+        dismiss()
     }
 
     /// 現在の進行状況を「続き」として保存する（結果画面では保存しない）
@@ -89,7 +96,8 @@ struct QuizView: View {
             numbers: session.map { $0.number },
             index: index,
             results: res,
-            savedAt: Date()
+            savedAt: Date(),
+            currentGraded: graded
         ))
     }
 
@@ -189,7 +197,7 @@ struct QuizView: View {
             HStack(spacing: 8) {
                 Spacer()
                 starButton(q)
-                Button("やめる") { showQuitDialog = true }
+                Button("やめる") { quitAndSave() }
                     .buttonStyle(.bordered)
             }
             switch mode {
@@ -355,7 +363,7 @@ struct QuizView: View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
                 starButton(q, compact: true)
-                Button("やめる") { showQuitDialog = true }
+                Button("やめる") { quitAndSave() }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
