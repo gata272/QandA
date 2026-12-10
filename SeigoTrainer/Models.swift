@@ -10,6 +10,19 @@ struct Question: Codable, Identifiable, Equatable {
     var starred: Bool = false
     var id: Int { number }
 
+    /// 問題検索用: 表面・裏面・解説・セクションのいずれかに含まれるか
+    /// （英単語を想定し、大文字小文字とアクセント記号の違いは無視する）
+    func matchesSearch(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return true }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        if front.range(of: q, options: options) != nil { return true }
+        if back.range(of: q, options: options) != nil { return true }
+        if explanation.range(of: q, options: options) != nil { return true }
+        if let section, section.range(of: q, options: options) != nil { return true }
+        return false
+    }
+
     enum CodingKeys: String, CodingKey {
         case number, front, back, explanation, section, starred
     }

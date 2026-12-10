@@ -7,6 +7,7 @@ struct QuestionListView: View {
     let setID: String
 
     @State private var editing: Question? = nil
+    @State private var searchText = ""
 
     private var set: LoadedSet? {
         store.sets.first { $0.id == setID }
@@ -15,26 +16,36 @@ struct QuestionListView: View {
     var body: some View {
         Group {
             if let set {
-                List {
-                    Section {
-                        ForEach(sortedQuestions(set)) { q in
-                            QuestionRowView(question: q, score: set.stats[q.number]?.score ?? 0) {
-                                editing = q
-                            } onToggleStar: {
-                                store.toggleStar(setID: setID, questionNumber: q.number)
+                let displayed = displayedQuestions(set)
+                if !searchText.isEmpty && displayed.isEmpty {
+                    ContentUnavailableView.search(text: searchText)
+                } else {
+                    List {
+                        Section {
+                            ForEach(displayed) { q in
+                                QuestionRowView(question: q, score: set.stats[q.number]?.score ?? 0) {
+                                    editing = q
+                                } onToggleStar: {
+                                    store.toggleStar(setID: setID, questionNumber: q.number)
+                                }
+                            }
+                            .onDelete { offsets in
+                                delete(at: offsets, displayed: displayed, in: set)
+                            }
+                        } header: {
+                            if searchText.isEmpty {
+                                Text("タップで編集、右スワイプでスター、左スワイプで削除（全\(set.questions.count)問）")
+                            } else {
+                                Text("検索結果（\(displayed.count)件）")
                             }
                         }
-                        .onDelete { offsets in
-                            delete(at: offsets, in: set)
-                        }
-                    } header: {
-                        Text("タップで編集、右スワイプでスター、左スワイプで削除（全\(set.questions.count)問）")
                     }
                 }
             } else {
                 ContentUnavailableView("問題集が見つかりません", systemImage: "questionmark.folder")
             }
         }
+        .searchable(text: $searchText, prompt: "単語・意味・解説で検索")
         .navigationTitle("問題一覧・編集")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -49,9 +60,13 @@ struct QuestionListView: View {
         set.questions.sorted { $0.number < $1.number }
     }
 
-    private func delete(at offsets: IndexSet, in set: LoadedSet) {
-        let sorted = set.questions.sorted { $0.number < $1.number }
-        let removing = Set(offsets.map { sorted[$0].number })
+    /// 検索で絞り込んだ表示中の問題（番号順）
+    private func displayedQuestions(_ set: LoadedSet) -> [Question] {
+        sortedQuestions(set).filter { $0.matchesSearch(searchText) }
+    }
+
+    private func delete(at offsets: IndexSet, displayed: [Question], in set: LoadedSet) {
+        let removing = Set(offsets.map { displayed[$0].number })
         let remaining = set.questions.filter { !removing.contains($0.number) }
         store.updateQuestions(id: setID, questions: remaining)
     }

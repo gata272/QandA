@@ -498,41 +498,61 @@ struct SetupView: View {
 struct ScopedQuestionListView: View {
     let questions: [Question]
     let stats: [Int: QuestionStat]
+    @State private var searchText = ""
+
+    private var displayed: [Question] {
+        questions.filter { $0.matchesSearch(searchText) }
+    }
 
     var body: some View {
-        List {
-            Section {
-                ForEach(questions) { q in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text("No.\(q.number)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            if let sc = stats[q.number]?.score {
-                                Text(sc > 0 ? "+\(sc)" : "\(sc)")
-                                    .font(.caption2)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(sc > 0 ? Color.green : (sc < 0 ? Color.red : Color.secondary))
-                            }
-                            if q.starred {
-                                Image(systemName: "star.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.yellow)
-                            }
-                            if let sec = q.section, !sec.isEmpty {
-                                Text(sec)
-                                    .font(.caption2)
+        Group {
+            if !searchText.isEmpty && displayed.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+            } else {
+                List {
+                    Section {
+                        ForEach(displayed) { q in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 8) {
+                                    Text("No.\(q.number)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if let sc = stats[q.number]?.score {
+                                        Text(sc > 0 ? "+\(sc)" : "\(sc)")
+                                            .font(.caption2)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(sc > 0 ? Color.green : (sc < 0 ? Color.red : Color.secondary))
+                                    }
+                                    if q.starred {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption2)
+                                            .foregroundStyle(.yellow)
+                                    }
+                                    if let sec = q.section, !sec.isEmpty {
+                                        Text(sec)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Text(q.front)
+                                    .lineLimit(2)
+                                Text("答え：\(q.back)")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                         }
-                        Text(q.front)
-                            .lineLimit(2)
+                    } header: {
+                        if searchText.isEmpty {
+                            Text("全\(questions.count)問")
+                        } else {
+                            Text("検索結果（\(displayed.count)件）")
+                        }
                     }
                 }
-            } header: {
-                Text("全\(questions.count)問")
             }
         }
+        .searchable(text: $searchText, prompt: "単語・意味・解説で検索")
         .navigationTitle("対象の問題一覧")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
